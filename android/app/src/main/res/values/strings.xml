@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">STLTexturizer</string>
+    <string name="title_activity_main">STLTexturizer</string>
+    <string name="package_name">app.cachycode.stltexturizer</string>
+    <string name="custom_url_scheme">app.cachycode.stltexturizer</string>
+</resources>
