@@ -39,7 +39,8 @@ import { getScaleReferenceLengths, isStampActive, stampFrame, stampUV, stampUnto
 import { buildOutlineWrap, outlineWrapPlaces } from './outlineWrap.js';
 import { QuantizedPointMap } from './meshIndex.js';
 import { APP_VERSION } from './version.js';
-import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { zipSync, strToU8, strFromU8 } from 'fflate';
+import { readBoundedZip } from './boundedZip.js';
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -507,7 +508,7 @@ const imprintClose   = document.getElementById('imprint-close');
 // ── Welcome / What's New popup ───────────────────────────────────────────────
 // Bump this date whenever the "What's New" bullets in index.html change to
 // re-show the popup to all returning visitors who previously dismissed it.
-const WELCOME_LAST_UPDATED = '2026-11-04';
+const WELCOME_LAST_UPDATED = '2026-12-07';
 const WELCOME_STORAGE_KEY  = 'stlt-welcome-seen';
 const welcomeLink     = document.getElementById('welcome-link');
 const welcomeOverlay  = document.getElementById('welcome-overlay');
@@ -2005,27 +2006,18 @@ function wireEvents() {
   updateBrushCursorHardness();
 
   exclThresholdSlider.addEventListener('input', () => {
-    bucketThreshold = parseFloat(exclThresholdSlider.value);
-    exclThresholdVal.value = bucketThreshold;
-    _lastHoverTriIdx = -1; // invalidate hover so next mousemove re-computes
+    setBucketThreshold(exclThresholdSlider.value);
   });
   exclThresholdSlider.addEventListener('dblclick', () => {
-    exclThresholdSlider.value = exclThresholdSlider.defaultValue;
-    bucketThreshold = parseFloat(exclThresholdSlider.value);
-    exclThresholdVal.value = bucketThreshold;
-    _lastHoverTriIdx = -1;
+    setBucketThreshold(exclThresholdSlider.defaultValue);
+    _autoSaveSettings();
   });
   exclThresholdVal.addEventListener('change', () => {
-    bucketThreshold = Math.max(0, Math.min(180, parseFloat(exclThresholdVal.value) || 20));
-    exclThresholdSlider.value = bucketThreshold;
-    exclThresholdVal.value = bucketThreshold;
-    _lastHoverTriIdx = -1;
+    setBucketThreshold(exclThresholdVal.value);
   });
   addFineWheelSupport(exclThresholdVal, (v) => {
-    bucketThreshold = Math.max(0, Math.min(180, v));
-    exclThresholdSlider.value = bucketThreshold;
-    exclThresholdVal.value = bucketThreshold;
-    _lastHoverTriIdx = -1;
+    setBucketThreshold(v);
+    _autoSaveSettings();
   });
 
   exclClearBtn.addEventListener('click', () => {
@@ -6351,6 +6343,15 @@ function yieldFrame() {
 const PROJECT_STORAGE_KEY = 'bumpmesh-settings';
 const PROJECT_VERSION     = 1;
 const PROJECT_MAX_IMPORT  = 500 * 1024 * 1024; // 500 MB cap on imports
+// Uncompressed limits for a project's entries: enough for the largest model the
+// loaders take (a 500 MB STL) plus paint and textures, while a decompression
+// bomb still stops at a fixed size.
+const ZIP_PROJECT_LIMITS = {
+  inputBytes: PROJECT_MAX_IMPORT,
+  entries: 128,
+  entryBytes: PROJECT_MAX_IMPORT, // 500 MB
+  totalBytes: 1024 * 1024 * 1024, // 1 GB
+};
 try { localStorage.removeItem(PROJECT_STORAGE_KEY); } catch { /* ignore */ }
 
 // Persisted setting keys — excludes `useDisplacement` (transient UI state).
@@ -6421,6 +6422,9 @@ function getSettingsSnapshot() {
     };
   });
   snap.activeLayer = activeLayer;
+  // Tool state rather than a texture setting, so it is not in PERSISTED_KEYS:
+  // layer and undo snapshots leave it alone (issue #152).
+  snap.bucketThreshold = bucketThreshold;
   return snap;
 }
 
@@ -6543,6 +6547,19 @@ function _migrateSnapshotScaleToMm(snap) {
 }
 
 /**
+ * Set the fill tool's Max angle (degrees, 0–180) and bring its slider and
+ * number field in line. Anything that is not a number gives the default.
+ */
+function setBucketThreshold(value) {
+  const v = parseFloat(value);
+  const fallback = parseFloat(exclThresholdSlider.defaultValue);
+  bucketThreshold = Math.max(0, Math.min(180, Number.isFinite(v) ? v : fallback));
+  exclThresholdSlider.value = bucketThreshold;
+  exclThresholdVal.value = bucketThreshold;
+  _lastHoverTriIdx = -1; // invalidate hover so next mousemove re-computes
+}
+
+/**
  * Apply a settings snapshot to the live UI. Drives each control through the
  * same event it fires on user input (via dispatchEvent), so linkSlider's
  * clamp/display/preview flow runs unchanged.
@@ -6645,6 +6662,9 @@ function applySettingsSnapshot(snap) {
     preserveUntexturedChk.checked = snap.preserveUntextured;
     preserveUntexturedChk.dispatchEvent(new Event('change', { bubbles: true }));
   }
+
+  // Fill tool's Max angle: only session and project snapshots carry it.
+  if (snap.bucketThreshold != null) setBucketThreshold(snap.bucketThreshold);
 
   // Cylindrical-mode state. cylinderCenterX/Y/radius pass through unchanged
   // (null is meaningful — falls back to AABB defaults during projection).
@@ -7014,8 +7034,8 @@ async function importProject(file) {
   if (file.size > PROJECT_MAX_IMPORT) {
     throw new Error(`File too large (${(file.size / 1024 / 1024).toFixed(1)} MB, max 500 MB)`);
   }
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
+  
+  const bytes = new Uint8Array(await file.slice(0, 4).arrayBuffer());
 
   // A .bumpmesh project is a ZIP (PK\x03\x04). If the user picked a bare model
   // file here instead — common on macOS Chrome, where the accept=".bumpmesh"
@@ -7031,7 +7051,12 @@ async function importProject(file) {
     return;
   }
 
-  const unzipped = unzipSync(bytes);
+  const entries = await readBoundedZip(file, {
+    include: () => true,
+    limits: ZIP_PROJECT_LIMITS,
+  });
+
+  const unzipped = Object.assign(Object.create(null), Object.fromEntries(entries));
 
   const settingsBytes = unzipped['settings.json'];
   const data = settingsBytes ? JSON.parse(strFromU8(settingsBytes)) : null;
@@ -7432,3 +7457,47 @@ window.addEventListener('keydown', (e) => {
 _restoreSessionSettings();
 _baselineSnapshot = _captureUndoSnapshot();
 _updateUndoButtons();
+
+// ── Open a model from a link ──────────────────────────────────────────────────
+// ?url=<model link> lets another site hand a model straight to BumpMesh, e.g.
+// https://bumpmesh.com/?url=https://example.com/files/part.stl
+// The file is fetched by this browser, so the host must allow it via CORS.
+// The file type comes from the optional &name= parameter, otherwise from the
+// last segment of the link's path. The parameters are removed from the address
+// bar once read, so a reload doesn't fetch the file again.
+async function loadModelFromUrlParam() {
+  const params = new URLSearchParams(location.search);
+  const src = params.get('url');
+  if (!src) return;
+  params.delete('url');
+  const nameParam = params.get('name');
+  params.delete('name');
+  const qs = params.toString();
+  history.replaceState(null, '', location.pathname + (qs ? `?${qs}` : '') + location.hash);
+
+  let link;
+  try { link = new URL(src, location.href); } catch { link = null; }
+  if (!link || (link.protocol !== 'https:' && link.protocol !== 'http:')) {
+    alert(t('alerts.loadFailed', { msg: src }));
+    return;
+  }
+  // A malformed %-sequence in the path would make decodeURIComponent throw and
+  // the link do nothing at all: use the segment as it is then.
+  const segment = link.pathname.split('/').pop() || '';
+  let segmentName;
+  try { segmentName = decodeURIComponent(segment); } catch { segmentName = segment; }
+  const name = (nameParam || segmentName).replace(/[\\/]/g, '_');
+  if (!MODEL_FILE_RE.test(name)) {
+    alert(t('alerts.unsupportedModelType', { name: name || src }));
+    return;
+  }
+  try {
+    const res = await fetch(link.href);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const file = new File([await res.blob()], name);
+    await handleModelFile(file);
+  } catch (err) {
+    alert(t('alerts.loadFailed', { msg: err.message }));
+  }
+}
+loadModelFromUrlParam();

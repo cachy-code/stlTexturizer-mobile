@@ -87,6 +87,7 @@ See the **[full changelog](https://bumpmesh.com/changelog.html)** for every upda
 - **.OBJ** — via Three.js OBJLoader
 - **.3MF** — ZIP-based format (via fflate decompression)
 - **.STEP / .STP** — CAD B-rep files, tessellated in-browser by [meshStep](https://github.com/CNCKitchen/meshStep) with coarse / standard / fine quality presets
+- **Open from a link** — `?url=<link to a model>` loads that model on startup, so other sites can offer an "Open in BumpMesh" button. The file is fetched by the browser, so its host must send CORS headers (`Access-Control-Allow-Origin`). The file type comes from the link's last path segment, or from an optional `&name=part.stl`.
 
 ### Export
 - Downloads a **binary STL** with displacement baked in
@@ -178,6 +179,12 @@ Open http://localhost:8000 in your browser and you're ready to go.
 docker compose up -d      # or: podman-compose -f podman-compose.yaml up -d
 ```
 Serves the app on http://localhost:8080. To change the port or container name, copy `.env.example` to `.env` and edit it.
+
+## Integrations
+
+Community projects that bring BumpMesh into other tools. Their authors develop and maintain them independently of CNC Kitchen, and they may bundle an older BumpMesh version than the one on [bumpmesh.com](https://bumpmesh.com).
+
+- **[BumpMesh for Fusion](https://github.com/rdcstout/BumpMeshForFusion)** by Extrusion Therapy — an Autodesk Fusion add-in. It sends a copy of a solid body to BumpMesh inside Fusion, where you choose the faces to texture and save the result as STL or 3MF. The Fusion body and its timeline stay untouched.
 
 ## Dependencies
 
