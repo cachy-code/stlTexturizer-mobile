@@ -34,12 +34,14 @@ function fitDimensions(imgW, imgH, maxSize = SIZE) {
 // fingerprinting protection (Firefox resistFingerprinting, LibreWolf, Tor /
 // Mullvad Browser) hand getImageData() a random placeholder pattern instead of
 // the real pixels: the preview looks right and the export is noise (#161).
-// Write a known pattern, read it back, compare. Only success is cached — the
-// user can grant canvas access while the page is open.
-let _readbackOk = false;
+// Write a known pattern, read it back, compare. The first answer stands until
+// the page is reloaded: textures loaded while readback was blocked keep their
+// placeholder pixels (here, in the smoothing/invert copies and in the texture
+// analysis), so granting canvas access afterwards must not unlock the export.
+let _readbackOk = null;
 
 export function canvasReadbackWorks() {
-  if (_readbackOk) return true;
+  if (_readbackOk !== null) return _readbackOk;
   try {
     const N = 16;
     const ctx = makeCanvas(N).getContext('2d', { willReadFrequently: true });
