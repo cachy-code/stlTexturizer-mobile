@@ -279,6 +279,18 @@
          the "Latest" badge follows the first entry automatically. -->
     <ol class="timeline" id="timeline">
 
+      <li class="release" id="v1.5.5">
+        <div class="release-meta">
+          <a class="version" href="#v1.5.5">v1.5.5</a>
+          <time datetime="2026-12-12">12 Dec 2026</time>
+        </div>
+        <h2>Warning for blocked canvas access, smoother wheel zoom</h2>
+        <ul>
+          <li><strong>Noisy exports in hardened browsers:</strong> with canvas fingerprinting protection (Firefox with <code>privacy.resistFingerprinting</code>, LibreWolf, Tor Browser) the preview looked right but the exported or baked texture came out as random noise, because the browser hands the app placeholder pixels instead of the texture. BumpMesh now detects this on startup, shows a warning, and refuses to export or bake until canvas access is allowed for the site and the page is reloaded.</li>
+          <li>Mouse-wheel zoom follows how far you scroll, so a high-resolution wheel or a trackpad swipe no longer zooms several steps at once.</li>
+        </ul>
+      </li>
+
       <li class="release" id="v1.5.4">
         <div class="release-meta">
           <a class="version" href="#v1.5.4">v1.5.4</a>
